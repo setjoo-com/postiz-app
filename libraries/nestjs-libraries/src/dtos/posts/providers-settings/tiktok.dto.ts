@@ -1,5 +1,6 @@
 import {
-  IsBoolean, ValidateIf, IsIn, IsString, MaxLength, IsOptional, IsDefined, IsNumber, Min, Max, ValidateNested
+  IsBoolean, ValidateIf, IsIn, IsString, MaxLength, IsOptional, IsDefined, IsNumber, Min, Max, ValidateNested,
+  Validate, ValidatorConstraint, ValidatorConstraintInterface, ValidationArguments,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { JSONSchema } from 'class-validator-jsonschema';
@@ -56,6 +57,29 @@ export class TikTokLocation {
   @IsOptional()
   @IsString()
   address?: string;
+}
+
+// TikTok's Content Sharing Guidelines: a post marked as promotional must say
+// whose brand it promotes, and branded content can't be private (SELF_ONLY).
+@ValidatorConstraint({ name: 'tiktokCommercialContent' })
+class TikTokCommercialContent implements ValidatorConstraintInterface {
+  validate(_: unknown, args: ValidationArguments) {
+    const p = args.object as TikTokDto;
+    if (p.content_posting_method === 'UPLOAD') {
+      return true;
+    }
+    if (p.disclose && !p.brand_organic_toggle && !p.brand_content_toggle) {
+      return false;
+    }
+    return !(p.brand_content_toggle && p.privacy_level === 'SELF_ONLY');
+  }
+
+  defaultMessage(args: ValidationArguments) {
+    const p = args.object as TikTokDto;
+    return p.disclose && !p.brand_organic_toggle && !p.brand_content_toggle
+      ? 'You need to indicate if your content promotes yourself, a third party, or both.'
+      : 'Branded content visibility cannot be set to private.';
+  }
 }
 
 // TikTok only honors most of these settings on a DIRECT_POST. With
@@ -128,12 +152,22 @@ export class TikTokDto {
   })
   autoAddMusic: 'yes' | 'no';
 
+  // Always present, so the cross-field commercial content rule lives here
   @IsBoolean()
+  @Validate(TikTokCommercialContent)
   @JSONSchema({
     description:
-      'Applied only when content_posting_method=DIRECT_POST. Ignored by TikTok on UPLOAD.',
+      'Applied only when content_posting_method=DIRECT_POST. Ignored by TikTok on UPLOAD. Cannot be true with privacy_level=SELF_ONLY.',
   })
   brand_content_toggle: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  @JSONSchema({
+    description:
+      'Marks the post as promoting a brand, product or service. When true, brand_organic_toggle and/or brand_content_toggle must be true. Branded content (brand_content_toggle) cannot be posted with privacy_level=SELF_ONLY.',
+  })
+  disclose?: boolean;
 
   @IsBoolean()
   @IsOptional()
