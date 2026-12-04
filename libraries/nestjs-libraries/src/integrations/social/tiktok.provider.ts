@@ -564,6 +564,17 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
     const method = this.contentPostingMethod(firstPost);
 
     if (method === 'DIRECT_POST') {
+      // TikTok's content sharing guidelines forbid a default audience, so a
+      // direct post without an explicit privacy_level is rejected, not made public
+      if (!firstPost.settings.privacy_level) {
+        throw new BadBody(
+          'tiktok-missing-privacy-level',
+          JSON.stringify(firstPost.settings),
+          Buffer.from(JSON.stringify(firstPost.settings)),
+          'Choose who can see this video before posting to TikTok'
+        );
+      }
+
       return {
         post_info: {
           ...(isPhoto && firstPost.settings.title
@@ -573,8 +584,7 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
             ? { title: firstPost.message }
             : {}),
           ...(isPhoto ? { description: firstPost.message } : {}),
-          privacy_level:
-            firstPost.settings.privacy_level || 'PUBLIC_TO_EVERYONE',
+          privacy_level: firstPost.settings.privacy_level,
           ...(isPhoto
             ? {}
             : { disable_duet: !this.assetBoolean(firstPost.settings.duet) }),
