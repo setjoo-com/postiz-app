@@ -22,6 +22,7 @@ import { createReadStream } from 'fs';
 import { getSsrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { Integration } from '@prisma/client';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
+import { DashboardFunction } from '@gitroom/nestjs-libraries/integrations/dashboard.function.decorator';
 
 @Rules(
   [
@@ -414,6 +415,57 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
       expiresIn: dayjs().add(23, 'hours').unix() - dayjs().unix(),
       picture: avatar_url,
       username: username,
+    };
+  }
+
+  // TikTok's Content Sharing Guidelines require the composer to be driven by
+  // the creator's live creator_info: show who the post goes to, offer only
+  // their privacy options, respect their interaction settings, and block
+  // posting while TikTok says they can't post.
+  @DashboardFunction()
+  async creatorInfo(accessToken: string) {
+    const res = await fetch(
+      'https://open.tiktokapis.com/v2/post/publish/creator_info/query/',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=UTF-8',
+          Authorization: `Bearer ${accessToken}`,
+        },
+      }
+    );
+    const body = await res.text();
+
+    if (res.status === 401 || body.indexOf('access_token_invalid') > -1) {
+      throw new RefreshToken('tiktok-creator-info', body, body);
+    }
+
+    const { data, error } = JSON.parse(body);
+    const blocked: Record<string, string> = {
+      spam_risk_too_many_posts:
+        'This TikTok account has reached its daily posting limit. Please try again later.',
+      spam_risk_user_banned_from_posting:
+        'This TikTok account is currently not allowed to post.',
+      reached_active_user_cap:
+        'Setjoo Social has reached its daily TikTok posting limit. Please try again later.',
+    };
+
+    return {
+      canPost: !error || error.code === 'ok',
+      reason:
+        error && error.code !== 'ok'
+          ? blocked[error.code] ||
+            error.message ||
+            'TikTok is not accepting posts from this account right now.'
+          : '',
+      nickname: data?.creator_nickname || '',
+      username: data?.creator_username || '',
+      avatar: data?.creator_avatar_url || '',
+      privacyLevelOptions: (data?.privacy_level_options || []) as string[],
+      commentDisabled: !!data?.comment_disabled,
+      duetDisabled: !!data?.duet_disabled,
+      stitchDisabled: !!data?.stitch_disabled,
+      maxVideoPostDurationSec: data?.max_video_post_duration_sec || 0,
     };
   }
 
